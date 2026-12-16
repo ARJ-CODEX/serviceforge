@@ -1,0 +1,97 @@
+# ServiceForge User Guide
+
+By A.R.J. ServiceForge explores and safely manages systemd units on
+Ubuntu/Linux. Viewing never changes anything; every change shows an exact
+plan preview first.
+
+## Dashboard
+
+Counts for system and user scopes, failed units that need attention, and the
+next timers to fire. If the user service manager is not reachable (for
+example in a container or recovery session), the user card says so plainly
+and system scope still works.
+
+## Units explorer
+
+Browse services, sockets, timers, mounts, and targets. Switch between
+**System** and **User** scope, filter by type, active state, and enabled
+state, search by name or description, and sort. Units that exist as files
+but are not loaded appear as inactive with their enabled state, so disabled
+and masked units are visible before they ever run.
+
+Auto-refresh (10/30/60 seconds) is optional, pauses while a confirmation is
+open, and stops when you leave the view. Nothing runs in the background.
+
+Export writes the current scope as a text report, CSV, or JSON file. Exports
+are read-only snapshots.
+
+## Unit detail
+
+Select a unit name for description, load/active/sub state, main process,
+memory and CPU time where the system exposes them, start time, result,
+restart count, unit file path, and dependencies: Requires, Wants, After,
+Before, Conflicts, triggered-by/triggers, all dependencies, and reverse
+dependencies (units that need this one). Dependency chips open that unit.
+**Back** (or Escape) returns to the list.
+
+**Show unit file** displays the unit file read-only, with terminal escape
+sequences stripped. **Show journal** displays the most recent 40, 80, or 200
+journal lines for the unit. Journal access can be limited by system
+permissions; if entries are unavailable the app says so instead of guessing.
+
+## Actions
+
+Start, stop, restart, enable, disable, mask, and unmask each open a
+confirmation showing the exact command that will run:
+
+- User units: `systemctl --user <action> <unit>`
+- System units: `pkexec systemctl <action> <unit>` — the system
+  administrator prompt asks for approval; ServiceForge never sees your
+  password. Cancelling the prompt changes nothing.
+
+Remember: enable/disable only change start-at-boot links; a running unit
+keeps running until stopped. Masking is stronger than disabling: a masked
+unit cannot be started manually or by dependencies until unmasked, so it
+needs an extra acknowledgement checkbox.
+
+Essential units — the message bus, journal, login manager, display manager,
+network manager, core targets, session scopes, and similar — cannot be
+stopped, restarted, disabled, or masked in ServiceForge, because doing so
+can end your session or break core functions. The blocked dialog explains
+why. Targets only offer start/restart; mounts do not offer
+enable/disable/mask; slice/scope units are shown for dependency context only.
+
+## Timers
+
+Every timer with next and last run, a live countdown, the unit it activates,
+and its state. Timers with no scheduled next run show a dash.
+
+## Failed units
+
+All failed units in both scopes. Open one and read its journal before
+restarting; the detail page suggests restart only after the cause is fixed.
+
+## Audit log
+
+Every action attempted from ServiceForge is recorded locally with time,
+scope, unit, action, and result (most recent 500). It never leaves this
+computer.
+
+## Troubleshooting
+
+- **"User service manager is not reachable"** — you are not in a normal
+  desktop login session (container, recovery, or remote shell without a user
+  bus). Log in on the desktop and reopen.
+- **"pkexec is not installed"** — install `policykit-1`, or use a terminal
+  for system changes. The `.deb` declares this dependency.
+- **Journal empty** — the unit may not have logged, or your account may lack
+  journal read permission (the `systemd-journal` group on Ubuntu).
+- **Action failed** — the exact system error is shown and recorded in the
+  audit log. Check the unit journal for the underlying cause.
+
+## Support and Pro
+
+ServiceForge is free to use with no locked features. A Pro and sponsor path
+is prepared in the Support view; no checkout or wallet is active until A.R.J
+publishes official details. Official GitHub: https://github.com/ARJ-CODEX.
+Verified bug reporters may opt in to contributor credit; A.R.J remains owner.
