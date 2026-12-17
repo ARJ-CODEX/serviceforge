@@ -167,3 +167,21 @@ pre.code{background:#0d0d10;border:1px solid var(--line);border-radius:var(--rad
 
 .detail-title{flex:1;min-width:220px}
 .detail-desc{color:var(--muted);margin:4px 0}
+
+/* Visual overflow audit 2026-12-17 (hardening; audit passed before this):
+   same latent pattern fixed in DiskForge — card subtitles, detail text and
+   warning boxes had no overflow-wrap, so a long unbroken error/description
+   could overflow its card. Grid/flex children may shrink; numbers tabular. */
+.card{min-width:0}
+.card .sub,.sub,.guide p,.guide h3,.detail-desc,.warn-box p,.result-count,
+.modal,.empty{overflow-wrap:anywhere}
+.stat-num{overflow-wrap:anywhere;min-width:0;font-variant-numeric:tabular-nums}
+.grid{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
+.kv{grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr))}
+.toolbar>*,header>*,.detail-head>*{min-width:0}
+.toolbar .grow{min-width:min(180px,100%)}
+header h1,header p,.brand strong,.brand small{overflow-wrap:anywhere}
+.btn{overflow-wrap:anywhere;max-width:100%}
+td,th{overflow-wrap:anywhere}
+.countdown{white-space:normal;overflow-wrap:anywhere}
+input[type=search],select{max-width:100%}

@@ -86,3 +86,59 @@ audit log recorded all 7 actions; 2 failed units shown; no overflow.
   dependencies declared in `package.json`. Verified with `dpkg-deb --info`.
   Rule: when fpm is the bottleneck, `dpkg-deb` over the unpacked tree is a
   faithful fallback; record which path produced the artifact.
+
+## Back law (2026-12-17)
+
+- **Lesson:** ServiceForge closed its window with no Stay/Exit question, so a stray
+  close could discard unsaved work or stop a running operation silently, and
+  child-process cleanup on quit was fire-and-forget.
+- **Fix:** the main process intercepts window `close` (`back-law.js`),
+  asks Stay / Exit (stronger wording when the renderer reports unsaved
+  changes or running work, or the main process knows work is running), and
+  after a confirmed Exit runs cleanup and awaits it (SIGTERM, bounded wait,
+  then SIGKILL for survivors) so no zombie/orphaned processes remain.
+  Internal Back/navigation is immediate unless unsaved data or a running
+  operation would be lost. Smoke/simulation runs bypass the prompt.
+- **Reuse:** keep the renderer dirty/running report honest whenever a new
+  editor or long operation is added, and cover the guard with
+  `tests/back-law.test.mjs`.
+
+## Similar-bugs audit (2026-12-17, GameBoostForge patterns)
+
+- **Spawn hang / orphaned grandchildren (present, fixed):** `run()` settled
+  only on `close` and killed only the direct child on timeout, so a
+  grandchild inheriting the pipes could hang the promise forever and
+  survive quit. Fix: shared `proc.js` spawns detached (own process group),
+  kills the whole group on timeout/quit, and settles on `exit` after a
+  short pipe-drain grace even if `close` never fires. Regression test with
+  a real pipe-holding grandchild in `tests/similar-bugs.test.mjs`.
+- **Audit journal overwrite (present, fixed):** the audit log was rewritten
+  whole-file non-atomically; a crash mid-write truncated it and the next
+  session reset it to empty. Fix: serialized writes, unique temp file,
+  fsync, atomic rename.
+- **Path guard (present, fixed):** the fixture-directory check was a lexical
+  prefix test, bypassable by `..` and symlinks into `/proc`, `/sys`, `/dev`.
+  Fix: `path.resolve` + `realpath` + containment re-check; export test path
+  must stay inside the canonical fixture directory.
+- **Absent / not applicable:** CSP inline styles (renderer already uses
+  classes; back-law dialog uses CSSOM, which `style-src 'self'` allows —
+  verified by computed style in Electron), auto-restore timer (none),
+  read-back sampling (single-unit actions, nothing sampled).
+
+## Visual overflow audit (2026-12-17)
+- **Result:** audit passed as-is (51 checks: every view incl. unit detail
+  and action modal, hostile long unit names/descriptions/paths, huge
+  counts, far-future countdowns, 800x600/1024x768/1280x800 + 22px root).
+- **Hardening:** the DiskForge subtitle bug pattern was latent here (card
+  subtitles/detail/warning text had no overflow-wrap), so the same
+  wrap-anywhere + min-width:0 + tabular-numbers rules were applied
+  preventively. Regression harness: `tools/ui-overflow.js` +
+  `tools/ui-overflow-stub.js`.
+
+## Permanent-test audit (2026-12-17, group C)
+
+- **No main-process job claim:** two action plans could run systemctl
+  concurrently. Fix: synchronous claim before plan consumption.
+- **Focus destroyed by auto-refresh:** unit table rebuilt via innerHTML
+  on every auto-refresh tick. Fix: capture/restore focused unit button;
+  signature guard skips rebuild when HTML is unchanged.

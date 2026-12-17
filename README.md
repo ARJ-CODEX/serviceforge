@@ -63,3 +63,19 @@ See [GUIDE.md](GUIDE.md) or the in-app Guide view.
 ## License
 
 Proprietary A.R.J license. See [LICENSE](LICENSE). Owner: A.R.J.
+
+## Version 1.0.1 — closing and unsaved changes
+
+Closing the ServiceForge window always asks **Stay** or **Exit** first, so the
+app never closes by accident from its main screen. The question is
+stronger when there are unsaved changes or work is running, and choosing
+Stay leaves everything untouched. Internal Back/navigation is immediate
+unless unsaved data or a running operation would be lost. If a service action is running, the exit question warns before the action command is stopped.
+After you confirm Exit, ServiceForge stops its own helper processes and waits
+for cleanup, so no zombie or orphaned processes are left behind. Saved
+data and settings are preserved.
+
+Download ServiceForge 1.0.1 (AppImage or .deb, Linux x86_64, unsigned) from
+the official releases page:
+https://github.com/ARJ-CODEX/serviceforge/releases — verify your download
+against the published `SHA256SUMS` before installing.

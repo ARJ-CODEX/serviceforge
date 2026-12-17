@@ -278,19 +278,38 @@ async function renderUnits(c, force) {
   drawUnitRows(c, data);
   startAutoRefresh(c);
 }
+/* Auto-refresh rerenders must not destroy keyboard focus on a unit button:
+   capture its identity before rebuilding and restore it afterwards. */
+function captureUnitFocus(area) {
+  const a = document.activeElement;
+  if (!a || !area.contains(a) || !a.dataset || !a.dataset.detail) return null;
+  return { unit: a.dataset.detail, scope: a.dataset.detailScope || '' };
+}
+function restoreUnitFocus(area, saved) {
+  if (!saved) return;
+  const next = [...area.querySelectorAll('[data-detail]')]
+    .find(b => b.dataset.detail === saved.unit && (b.dataset.detailScope || '') === saved.scope);
+  if (next) next.focus({ preventScroll: true });
+}
 function drawUnitRows(c, data) {
   data = data || unitsCache[scope];
   const area = $('#unitsArea');
   if (!area || !data) return;
   if (data.error) {
+    delete area.dataset.sig;
     area.innerHTML = `<div class="card"><h3>${esc(scope)} scope unavailable</h3>
       <p class="sub">${esc(data.error)}</p></div>`;
     return;
   }
+  const savedFocus = captureUnitFocus(area);
   const rows = filterUnits(data.units);
-  area.innerHTML = `<p class="result-count">${rows.length} of ${data.units.length} ${esc(scope)} units ·
+  const html = `<p class="result-count">${rows.length} of ${data.units.length} ${esc(scope)} units ·
     ${data.summary.failed} failed · ${data.summary.active} active</p>` + unitTable(rows, false);
+  if (area.dataset.sig === html) return; // unchanged: keep DOM and focus
+  area.dataset.sig = html;
+  area.innerHTML = html;
   wireCommon(area);
+  restoreUnitFocus(area, savedFocus);
 }
 function startAutoRefresh(c) {
   stopAutoRefresh();
@@ -575,3 +594,82 @@ function wireCommon(root) {
 buildNav();
 setTitle();
 render();
+
+/* ---------- Back law (2026-12-17) ----------
+   Internal Back/navigation is immediate unless unsaved changes or a running
+   operation would be lost; then a clear Keep/Discard (or Stay/Cancel)
+   choice is shown. The renderer also reports dirty/running state to the
+   main process, which asks Stay / Exit before the window closes. */
+function backLawConfirm({ title, body, keepLabel = 'Keep editing', discardLabel = 'Discard' }) {
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.setAttribute('role', 'alertdialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', title);
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;' +
+      'align-items:center;justify-content:center;padding:18px;box-sizing:border-box;' +
+      'background:rgba(0,0,0,.72)';
+    const card = document.createElement('div');
+    card.style.cssText = 'box-sizing:border-box;width:min(440px,92vw);max-height:88vh;overflow:auto;' +
+      'background:linear-gradient(160deg,#1c1a17,#0a0a0c 55%);color:#f5efe2;' +
+      'border:1px solid #e8b33c;border-radius:16px;padding:22px;' +
+      'box-shadow:0 18px 50px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.14);' +
+      'font:15px/1.5 system-ui,sans-serif';
+    const h = document.createElement('h2');
+    h.textContent = title;
+    h.style.cssText = 'margin:0 0 10px;font-size:19px;color:#ffd977;overflow-wrap:anywhere';
+    const p = document.createElement('p');
+    p.textContent = body;
+    p.style.cssText = 'margin:0 0 18px;color:#e8e0cd;overflow-wrap:anywhere';
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap';
+    const keep = document.createElement('button');
+    keep.type = 'button'; keep.textContent = keepLabel;
+    keep.style.cssText = 'min-height:44px;padding:10px 18px;border-radius:10px;cursor:pointer;' +
+      'background:transparent;color:#ffd977;border:1px solid #e8b33c;font:inherit;font-weight:600';
+    const discard = document.createElement('button');
+    discard.type = 'button'; discard.textContent = discardLabel;
+    discard.style.cssText = 'min-height:44px;padding:10px 18px;border-radius:10px;cursor:pointer;' +
+      'background:linear-gradient(160deg,#ff4d55,#b3001b);color:#fff;border:1px solid #ff8a90;' +
+      'font:inherit;font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)';
+    const done = value => {
+      document.removeEventListener('keydown', onKey, true);
+      overlay.remove();
+      resolve(value);
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    keep.addEventListener('click', () => done(false));
+    discard.addEventListener('click', () => done(true));
+    overlay.addEventListener('click', e => { if (e.target === overlay) done(false); });
+    row.append(keep, discard);
+    card.append(h, p, row);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    keep.focus();
+  });
+}
+let __backLawLastState = '';
+function backLawReport(bridge, dirty, running, detail) {
+  const state = { dirty: !!dirty, running: !!running, detail: detail || '' };
+  const key = JSON.stringify(state);
+  if (key === __backLawLastState) return;
+  __backLawLastState = key;
+  try {
+    if (bridge && typeof bridge.reportExitState === 'function') bridge.reportExitState(state);
+  } catch { /* main process also tracks running work itself */ }
+}
+function backLawWatch(bridge, check) {
+  const tick = () => {
+    try {
+      const r = check() || {};
+      backLawReport(bridge, r.dirty, r.running, r.detail);
+    } catch { /* a transient DOM state must never break the app */ }
+  };
+  tick();
+  setInterval(tick, 600);
+}
+
+backLawWatch(window.serviceForge, () => ({}));

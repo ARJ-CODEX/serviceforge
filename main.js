@@ -4,12 +4,13 @@
    output caps, child cleanup on quit. System-scope changes go through
    pkexec only, after a single-use plan token confirmed in the UI. */
 const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { installBackLaw, killChildrenAndWait, waitUntil } = require('./back-law');
 const fs = require('fs');
 const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { runProcess, killTree } = require('./proc');
 const core = require('./core');
 
 const children = new Set();
@@ -24,12 +25,20 @@ let auditCache = null;
 function fixtureDir() {
   const dir = process.env.SERVICEFORGE_FIXTURE_DIR || '';
   if (!dir || !path.isAbsolute(dir)) return null;
-  const roots = [os.tmpdir(), os.homedir()];
-  if (!roots.some(r => dir === r || dir.startsWith(r + path.sep))) return null;
+  /* Canonicalize before the containment check and re-check afterwards:
+     a lexical prefix test is bypassed by '..' segments and by a symlink
+     inside home/tmp pointing at /proc, /sys, /dev or anywhere else. */
+  let real;
+  try { real = fs.realpathSync(path.resolve(dir)); } catch { return null; }
+  const roots = [os.tmpdir(), os.homedir()].map(r => {
+    try { return fs.realpathSync(r); } catch { return path.resolve(r); }
+  });
+  if (!roots.some(r => real === r || real.startsWith(r + path.sep))) return null;
+  if (['/proc', '/sys', '/dev'].some(r => real === r || real.startsWith(r + path.sep))) return null;
   try {
-    if (!fs.existsSync(path.join(dir, '.serviceforge-fixture'))) return null;
+    if (!fs.existsSync(path.join(real, '.serviceforge-fixture'))) return null;
   } catch { return null; }
-  return dir;
+  return real;
 }
 function binPath(name) {
   const fx = fixtureDir();
@@ -38,25 +47,9 @@ function binPath(name) {
 }
 
 function run(name, args, timeoutMs = 20000, cap = 4_000_000) {
-  return new Promise(resolve => {
-    let out = '', err = '', done = false, child;
-    try {
-      child = spawn(binPath(name), args, {
-        shell: false, stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, SYSTEMD_COLORS: '0', SYSTEMD_URLIFY: '0', LC_ALL: 'C' },
-      });
-    } catch (e) { return resolve({ code: -1, out, err: String(e) }); }
-    children.add(child);
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, timeoutMs);
-    child.stdout.on('data', d => { if (out.length < cap) out += d; });
-    child.stderr.on('data', d => { if (err.length < 200_000) err += d; });
-    child.on('error', e => finish(-1, String(e && e.message || e)));
-    child.on('close', code => finish(code == null ? -1 : code));
-    function finish(code, e) {
-      if (done) return; done = true;
-      clearTimeout(timer); children.delete(child);
-      resolve({ code, out: out.slice(0, cap), err: e || err });
-    }
+  return runProcess(binPath(name), args, {
+    timeoutMs, cap, children,
+    env: { ...process.env, SYSTEMD_COLORS: '0', SYSTEMD_URLIFY: '0', LC_ALL: 'C' },
   });
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -182,15 +175,27 @@ async function loadAudit() {
   } catch { auditCache = []; }
   return auditCache;
 }
-async function recordAudit(entry) {
-  const log = await loadAudit();
-  log.push({ at: new Date().toISOString(), ...entry });
-  auditCache = log.slice(-500);
-  try {
-    await fsp.mkdir(path.dirname(auditPath()), { recursive: true });
-    await fsp.writeFile(auditPath(), JSON.stringify(auditCache, null, 2), 'utf8');
-  } catch {}
-  return auditCache;
+let auditQueue = Promise.resolve();
+function recordAudit(entry) {
+  auditQueue = auditQueue.then(async () => {
+    const log = await loadAudit();
+    log.push({ at: new Date().toISOString(), ...entry });
+    auditCache = log.slice(-500);
+    try {
+      const dir = path.dirname(auditPath());
+      await fsp.mkdir(dir, { recursive: true });
+      /* Atomic publish: write a unique temp file, fsync, rename over the
+         journal. A crash mid-write leaves the previous journal intact
+         instead of a truncated file the next session would reset. */
+      const tmp = path.join(dir, `audit.json.tmp-${crypto.randomBytes(6).toString('hex')}`);
+      const handle = await fsp.open(tmp, 'wx');
+      try { await handle.writeFile(JSON.stringify(auditCache, null, 2), 'utf8'); await handle.sync(); }
+      finally { await handle.close(); }
+      await fsp.rename(tmp, auditPath());
+    } catch {}
+    return auditCache;
+  });
+  return auditQueue;
 }
 
 function makePlan(scope, unit, action) {
@@ -201,7 +206,17 @@ function makePlan(scope, unit, action) {
   return { ...plan, planId };
 }
 
+let executeBusy = false;
 async function executePlan(planId) {
+  // Main-process job claim: concurrent start/stop/restart plans (even for
+  // different units) are serialized by refusal, never raced. Claimed
+  // before the plan is consumed so the refused plan can be retried.
+  if (executeBusy) throw new Error('Another service action is already running. Wait for it to finish, then review this action again.');
+  executeBusy = true;
+  try { return await executePlanClaimed(planId); }
+  finally { executeBusy = false; }
+}
+async function executePlanClaimed(planId) {
   const plan = plans.get(planId);
   plans.delete(planId);
   if (!plan || plan.expires < Date.now()) {
@@ -240,7 +255,8 @@ async function exportReport(scope, format) {
         scope, host: os.hostname(), units }, null, 2) + '\n'
     : core.buildReport(units, { scope, host: os.hostname() });
   const testOut = process.env.SERVICEFORGE_EXPORT_PATH || '';
-  if (testOut && fixtureDir()) {
+  const fxDir = fixtureDir();
+  if (testOut && fxDir && path.resolve(testOut).startsWith(fxDir + path.sep)) {
     await fsp.writeFile(testOut, body, 'utf8');
     return { ok: true, path: testOut, count: units.length };
   }
@@ -272,7 +288,7 @@ handle('svc:journal', ({ scope, unit, lines }) =>
   unitJournal(normScope(scope), String(unit), lines));
 handle('svc:plan', ({ scope, unit, action }) =>
   makePlan(normScope(scope), String(unit), String(action)));
-handle('svc:execute', ({ planId }) => executePlan(String(planId)));
+handle('svc:execute', ({ planId }) => backLawTrack(() => executePlan(String(planId))));
 handle('svc:audit', async () => ({ entries: [...(await loadAudit())].reverse() }));
 handle('svc:export', ({ scope, format }) => exportReport(normScope(scope), String(format)));
 handle('svc:meta', async () => ({
@@ -280,6 +296,22 @@ handle('svc:meta', async () => ({
   pkexec: !!fixtureDir() || fs.existsSync('/usr/bin/pkexec'),
 }));
 
+/* Back law (2026-12-17): closing the window asks Stay / Exit first,
+   with stronger wording while work is running; a confirmed exit runs
+   cleanup and waits for it, leaving no zombie processes. */
+let backLawBusy = 0;
+function backLawTrack(fn) {
+  backLawBusy++;
+  return Promise.resolve().then(fn).finally(() => { backLawBusy--; });
+}
+const backLaw = installBackLaw({
+  app, dialog, ipcMain, appName: 'ServiceForge',
+  runningDetail: 'A service action is running. Exiting will stop the action command; the service itself may already have changed state.',
+  getRunning: () => backLawBusy > 0,
+  cleanup: async () => {
+    await killChildrenAndWait(children);
+  },
+});
 function createWindow() {
   win = new BrowserWindow({
     width: 1240, height: 820, minWidth: 860, minHeight: 560,
@@ -293,6 +325,7 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
+  backLaw.guard(win);
   win.loadFile(path.join(__dirname, 'index.html'));
   if (process.argv.includes('--smoke')) {
     win.webContents.on('console-message', (e, level, message) => {
@@ -452,6 +485,6 @@ else {
   app.whenReady().then(createWindow);
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => {
-    for (const c of children) { try { c.kill('SIGTERM'); } catch {} }
+    for (const c of children) killTree(c, 'SIGKILL');
   });
 }

@@ -1,6 +1,6 @@
 {
   "name": "serviceforge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "ServiceForge by A.R.J: Ubuntu systemd unit explorer with services, sockets, timers, mounts, targets, dependencies, journal, failed-unit dashboard, and confirmed safe actions.",
   "main": "main.js",
   "author": "A.R.J",
@@ -8,7 +8,7 @@
   "homepage": "https://github.com/ARJ-CODEX",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/serviceforge.test.mjs",
+    "test": "node --test tests/*.test.mjs",
     "dist:linux": "electron-builder --linux AppImage deb --x64"
   },
   "devDependencies": {
@@ -19,12 +19,38 @@
     "appId": "com.arj.serviceforge",
     "productName": "ServiceForge",
     "asar": true,
-    "directories": { "output": "dist" },
-    "files": ["main.js", "preload.js", "core.js", "index.html", "style.css", "app.js", "guide.js", "icon-192.png", "icon-512.png", "LICENSE", "GUIDE.md"],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "back-law.js",
+      "proc.js",
+      "preload.js",
+      "core.js",
+      "index.html",
+      "style.css",
+      "app.js",
+      "guide.js",
+      "icon-192.png",
+      "icon-512.png",
+      "LICENSE",
+      "GUIDE.md"
+    ],
     "linux": {
       "target": [
-        { "target": "AppImage", "arch": ["x64"] },
-        { "target": "deb", "arch": ["x64"] }
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "artifactName": "ServiceForge-${version}-linux-${arch}.${ext}",
       "category": "System",
@@ -32,15 +58,32 @@
       "maintainer": "A.R.J <ARJ-CODEX@users.noreply.github.com>",
       "synopsis": "Ubuntu systemd unit explorer by A.R.J.",
       "description": "ServiceForge by A.R.J: explore systemd services, sockets, timers, mounts and targets in system and user scope, inspect dependencies and journals, review failed units, and run confirmed actions with an audit log. https://github.com/ARJ-CODEX",
-      "desktop": { "entry": {
-        "Name": "ServiceForge",
-        "Comment": "Ubuntu systemd unit explorer by A.R.J",
-        "Categories": "System;Utility;",
-        "Keywords": "systemd;services;units;timers;journal;ubuntu;",
-        "StartupWMClass": "ServiceForge"
-      } },
+      "desktop": {
+        "entry": {
+          "Name": "ServiceForge",
+          "Comment": "Ubuntu systemd unit explorer by A.R.J",
+          "Categories": "System;Utility;",
+          "Keywords": "systemd;services;units;timers;journal;ubuntu;",
+          "StartupWMClass": "ServiceForge"
+        }
+      },
       "syncDesktopName": true
     },
-    "deb": { "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libdrm2", "libgbm1", "libasound2", "systemd", "policykit-1"] }
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libdrm2",
+        "libgbm1",
+        "libasound2",
+        "systemd",
+        "policykit-1"
+      ]
+    }
   }
 }

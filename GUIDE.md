@@ -1,5 +1,7 @@
 # ServiceForge User Guide
 
+Version 1.0.1. Download: https://github.com/ARJ-CODEX/serviceforge/releases
+
 By A.R.J. ServiceForge explores and safely manages systemd units on
 Ubuntu/Linux. Viewing never changes anything; every change shows an exact
 plan preview first.
@@ -95,3 +97,7 @@ ServiceForge is free to use with no locked features. A Pro and sponsor path
 is prepared in the Support view; no checkout or wallet is active until A.R.J
 publishes official details. Official GitHub: https://github.com/ARJ-CODEX.
 Verified bug reporters may opt in to contributor credit; A.R.J remains owner.
+
+## Closing the app and unsaved changes
+
+Closing the ServiceForge window always asks Stay or Exit first, so the app never closes by accident from its main screen. The question is stronger when there are unsaved changes or work is running, and choosing Stay leaves everything untouched. Moving between views and Back from a unit detail are immediate. If a service action is running, the exit question warns before the action command is stopped. After you confirm Exit, ServiceForge stops its own helper processes and waits for cleanup, so no zombie or orphaned processes are left behind. Your saved data and settings are preserved.

@@ -214,7 +214,7 @@ test('main never uses a shell and validates IPC inputs', () => {
   const main = read('main.js');
   assert.ok(!/shell:\s*true/.test(main));
   assert.ok(!/exec\(|execSync/.test(main));
-  assert.match(main, /shell: false/);
+  assert.match(main + read('proc.js'), /shell: false/);
   assert.match(main, /validateUnit/);
   assert.match(main, /actionBlocked/);
   assert.match(main, /pkexec/);

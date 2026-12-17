@@ -1,6 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('serviceForge', {
+  reportExitState: state => { ipcRenderer.invoke('back-law:state', state).catch(() => {}); },
   units: scope => ipcRenderer.invoke('svc:units', { scope }),
   timers: scope => ipcRenderer.invoke('svc:timers', { scope }),
   detail: (scope, unit) => ipcRenderer.invoke('svc:detail', { scope, unit }),

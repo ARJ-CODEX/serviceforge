@@ -1,3 +1,24 @@
+# ServiceForge 1.0.1
+
+Back-law release by A.R.J. Native Linux desktop application: AppImage and
+.deb (x64), unsigned; verify downloads against SHA256SUMS.
+
+- Closing the window now asks Stay / Exit first, with stronger wording when
+  unsaved changes or a running operation would be lost.
+- Internal Back/navigation is immediate unless unsaved data or a running
+  operation is at stake, then it asks with clear Keep/Discard options.
+- A confirmed exit runs cleanup and waits for helper processes to end, so
+  no zombie or orphaned processes remain. Saved data and settings are
+  preserved.
+- Similar-bugs audit fixes: helper commands run in their own process
+  group and are group-killed on timeout/quit so grandchildren cannot hang
+  or orphan; the audit journal is written atomically; the test-fixture
+  path guard canonicalizes symlinks and `..` before checking containment.
+
+- Permanent-test audit: unit actions take a main-process claim before plan consumption, and auto-refresh preserves keyboard focus.
+
+---
+
 # ServiceForge 1.0.0 — Release Notes
 
 By A.R.J. FORGE brand. Ubuntu/Linux, x86_64.
