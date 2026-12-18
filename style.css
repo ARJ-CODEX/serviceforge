@@ -185,3 +185,8 @@ header h1,header p,.brand strong,.brand small{overflow-wrap:anywhere}
 td,th{overflow-wrap:anywhere}
 .countdown{white-space:normal;overflow-wrap:anywhere}
 input[type=search],select{max-width:100%}
+
+/* Scrollability audit 2026-12-18: the fixed-height drawer had no
+   overflow-y, so nav items below the window height were unreachable
+   (no scroller). Let the drawer scroll internally. */
+#drawer{overflow-y:auto}

@@ -1,6 +1,6 @@
 # ServiceForge User Guide
 
-Version 1.0.1. Download: https://github.com/ARJ-CODEX/serviceforge/releases
+Version 1.0.2. Download: https://github.com/ARJ-CODEX/serviceforge/releases
 
 By A.R.J. ServiceForge explores and safely manages systemd units on
 Ubuntu/Linux. Viewing never changes anything; every change shows an exact

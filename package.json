@@ -1,6 +1,6 @@
 {
   "name": "serviceforge",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "ServiceForge by A.R.J: Ubuntu systemd unit explorer with services, sockets, timers, mounts, targets, dependencies, journal, failed-unit dashboard, and confirmed safe actions.",
   "main": "main.js",
   "author": "A.R.J",
