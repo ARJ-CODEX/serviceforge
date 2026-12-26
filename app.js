@@ -486,13 +486,12 @@ function renderSupport(c) {
       <p class="sub">The full unit explorer, timers, failed-unit dashboard, journal
       viewer, and audit log are free. Nothing is locked behind a payment.</p></div>
     <div class="card"><h3>Pro / sponsor</h3>
-      <p class="sub">A Pro and sponsor path is prepared. No checkout, wallet, or
-      payment link is active until A.R.J publishes official details in an update.
-      Never pay through a link that did not come from the official release.</p>
-      <button class="btn ghost" disabled>Pro — coming with official details</button></div>
-    <div class="card"><h3>Official source</h3>
-      <p class="sub">ServiceForge by A.R.J. Official GitHub: github.com/ARJ-CODEX.
-      Verified bug reporters may opt in to contributor credit; A.R.J remains owner.</p></div>
+      <p class="sub">A Pro path is prepared in the architecture, but no Pro checkout
+      or license activation is active in this release. You can support A.R.J voluntarily through the coffee icon in this app, which opens the official donate page. No feature is locked behind a donation.</p>
+      <button class="btn ghost" disabled>Pro — planned, not active</button></div>
+    <div class="card"><h3>About</h3>
+      <p class="sub">ServiceForge by A.R.J. Verified bug reporters may opt in to
+      contributor credit; A.R.J remains owner.</p></div>
   </div>`;
 }
 

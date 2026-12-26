@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4 — 2026-12-26
+
+- Updated the A.R.J link icons in the menu (GitHub, apps home, and donate), with the apps-home icon showing the complete A/J mark inside its circle.
+- Existing settings and user data are preserved.
+
 ## 1.0.3 — 2026-12-26
 
 - Power and state-change units cannot be started or restarted here — now including soft-reboot.target, systemd-soft-reboot.service, and the runlevel0-6 alias targets, alongside poweroff, reboot, halt, rescue, emergency, and suspend/hibernate units.

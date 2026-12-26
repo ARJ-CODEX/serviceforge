@@ -66,6 +66,14 @@ dependency.
 
 See [GUIDE.md](GUIDE.md) or the in-app Guide view.
 
+## Pro and sponsor
+
+The free version is complete and no feature is locked. A Pro path is
+planned in the architecture, but no Pro checkout or license activation is
+active in this release. You can support A.R.J voluntarily through the
+coffee icon in the app, which opens the official donate page:
+https://arj-donate.pages.dev. No feature is locked behind a donation.
+
 ## License
 
 Proprietary A.R.J license. See [LICENSE](LICENSE). Owner: A.R.J.
@@ -85,7 +93,7 @@ After you confirm Exit, ServiceForge stops its own helper processes and waits
 for cleanup, so no zombie or orphaned processes are left behind. Saved
 data and settings are preserved.
 
-Download ServiceForge 1.0.3 (AppImage or .deb, Linux x86_64, unsigned) from
+Download ServiceForge 1.0.4 (AppImage or .deb, Linux x86_64, unsigned) from
 the official releases page:
 https://github.com/ARJ-CODEX/serviceforge/releases — verify your download
 against the published `SHA256SUMS` before installing.

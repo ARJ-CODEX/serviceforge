@@ -1,6 +1,6 @@
 # ServiceForge User Guide
 
-Version 1.0.3. Download: https://github.com/ARJ-CODEX/serviceforge/releases
+Version 1.0.4. Download: https://github.com/ARJ-CODEX/serviceforge/releases
 
 By A.R.J. ServiceForge explores and safely manages systemd units on
 Ubuntu/Linux. Viewing never changes anything; every change shows an exact
@@ -99,9 +99,11 @@ computer.
 
 ## Support and Pro
 
-ServiceForge is free to use with no locked features. A Pro and sponsor path
-is prepared in the Support view; no checkout or wallet is active until A.R.J
-publishes official details. Official GitHub: https://github.com/ARJ-CODEX.
+ServiceForge is free to use with no locked features. A Pro path is prepared
+in the architecture, but no Pro checkout or license activation is active in
+this release. You can support A.R.J voluntarily through the coffee icon in
+the app, which opens the official donate page: https://arj-donate.pages.dev.
+No feature is locked behind a donation.
 Verified bug reporters may opt in to contributor credit; A.R.J remains owner.
 
 ## Closing the app and unsaved changes

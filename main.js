@@ -3,7 +3,7 @@
    Narrow validated IPC, fixed-argv execFile (never a shell), timeouts,
    output caps, child cleanup on quit. System-scope changes go through
    pkexec only, after a single-use plan token confirmed in the UI. */
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const { installBackLaw, killChildrenAndWait, waitUntil } = require('./back-law');
 const fs = require('fs');
 const fsp = require('fs/promises');
@@ -444,7 +444,10 @@ function createWindow() {
       webSecurity: true,
     },
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (['https://github.com/ARJ-CODEX', 'https://arj-apps.pages.dev', 'https://arj-donate.pages.dev'].includes(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.on('will-attach-webview', e => e.preventDefault());
   win.webContents.session.setPermissionRequestHandler(
