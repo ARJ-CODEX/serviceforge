@@ -71,7 +71,9 @@ input[type=search]:focus,select:focus,button:focus-visible{outline:2px solid var
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-size:13px;font-weight:600}
-tr{animation:rise .35s both}
+/* No per-row entrance animation: with hundreds of unit rows it re-ran on
+   every filter keystroke and auto-refresh, causing visible jank. Cards
+   keep the rise animation. */
 td .mono{font-family:ui-monospace,Consolas,monospace;font-size:13px;word-break:break-all}
 .pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:650;border:1px solid var(--line)}
 .pill.ok{color:var(--green);border-color:rgba(67,209,124,.4)}
@@ -190,3 +192,7 @@ input[type=search],select{max-width:100%}
    overflow-y, so nav items below the window height were unreachable
    (no scroller). Let the drawer scroll internally. */
 #drawer{overflow-y:auto}
+.meta-banner{margin:4px 26px 8px;padding:10px 14px;border:1px solid var(--amber);
+  border-radius:12px;background:rgba(240,166,60,.12);color:var(--text);
+  font-size:13.5px;overflow-wrap:anywhere}
+@media (max-width:900px){.meta-banner{margin:4px 16px 8px}}

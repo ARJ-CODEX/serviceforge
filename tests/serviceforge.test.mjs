@@ -124,10 +124,10 @@ test('essential units block destructive actions only', () => {
 
 test('buildPlan produces exact fixed argv and warnings', () => {
   const user = core.buildPlan('user', 'dummy.service', 'start');
-  assert.deepEqual(user.argv, ['systemctl', '--user', 'start', 'dummy.service']);
+  assert.deepEqual(user.argv, ['systemctl', '--user', 'start', '--', 'dummy.service']);
   assert.equal(user.needsAdmin, false);
   const sys = core.buildPlan('system', 'ssh.service', 'restart');
-  assert.deepEqual(sys.argv, ['pkexec', 'systemctl', 'restart', 'ssh.service']);
+  assert.deepEqual(sys.argv, ['pkexec', '/usr/bin/systemctl', 'restart', '--', 'ssh.service']);
   assert.equal(sys.needsAdmin, true);
   assert.match(sys.summary, /administrator/);
   const mask = core.buildPlan('user', 'dummy.service', 'mask');

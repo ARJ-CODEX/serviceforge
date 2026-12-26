@@ -30,7 +30,7 @@ import json, os, sys, datetime
 DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_PATH = os.path.join(DIR, "state.json")
 LOG = os.path.join(DIR, "actions.log")
-args = sys.argv[1:]
+args = [a for a in sys.argv[1:] if a != "--"]
 scope = "system"
 if args and args[0] == "--user":
     scope = "user"; args = args[1:]
@@ -64,7 +64,7 @@ elif cmd == "list-timers":
         last = now - datetime.timedelta(hours=3)
         print(f"{fmt_date(nxt)} 42min {fmt_date(last)} 3h ago {name} {name[:-6]}.service")
 elif cmd == "show":
-    unit = args[1]
+    unit = args[-1]
     props = []
     if "-p" in args: props = args[args.index("-p")+1].split(",")
     load, active, sub, enabled, desc = units.get(
@@ -90,7 +90,7 @@ elif cmd == "show":
     for p in props:
         if p in values: print(f"{p}={values[p]}")
 elif cmd == "cat":
-    unit = args[1]
+    unit = args[-1]
     if unit not in units:
         print(f"No files found for {unit}.", file=sys.stderr); sys.exit(1)
     # Include a terminal escape sequence to prove sanitization.
@@ -114,7 +114,7 @@ elif cmd == "list-dependencies":
         print("  basic.target")
         print("  network.target")
 elif cmd in ("start", "stop", "restart", "enable", "disable", "mask", "unmask"):
-    unit = args[1]
+    unit = args[-1]
     with open(LOG, "a") as f:
         f.write(json.dumps({"via": "systemctl", "scope": scope,
                             "action": cmd, "unit": unit}) + "\n")

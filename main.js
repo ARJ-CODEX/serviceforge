@@ -11,12 +11,12 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { runProcess, killTree } = require('./proc');
+const { writeFileAtomic, createAuditStore } = require('./store');
 const core = require('./core');
 
 const children = new Set();
 const plans = new Map();
 let win = null;
-let auditCache = null;
 
 /* Test fixture: only when explicitly pointed at a marked directory under
    the temp dir or home. In fixture mode every external command resolves
@@ -46,10 +46,20 @@ function binPath(name) {
   return `/usr/bin/${name}`;
 }
 
+/* Allowlisted child environment: inheriting the full environment would
+   let DBUS_SYSTEM_BUS_ADDRESS / SYSTEMD_* / LD_* variables redirect
+   systemctl to a fake bus or unit path while the UI claims to show the
+   real system. Only session basics the tools genuinely need pass. */
+function childEnv() {
+  const keep = ['PATH', 'HOME', 'USER', 'LOGNAME', 'XDG_RUNTIME_DIR',
+    'DBUS_SESSION_BUS_ADDRESS', 'DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY'];
+  const env = {};
+  for (const k of keep) if (process.env[k]) env[k] = process.env[k];
+  return { ...env, SYSTEMD_COLORS: '0', SYSTEMD_URLIFY: '0', LC_ALL: 'C' };
+}
 function run(name, args, timeoutMs = 20000, cap = 4_000_000) {
   return runProcess(binPath(name), args, {
-    timeoutMs, cap, children,
-    env: { ...process.env, SYSTEMD_COLORS: '0', SYSTEMD_URLIFY: '0', LC_ALL: 'C' },
+    timeoutMs, cap, children, env: childEnv(),
   });
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -62,14 +72,31 @@ async function listUnits(scope) {
     run('systemctl', [...scopeArgs(scope), 'list-unit-files', '--no-legend', '--plain', ...typeArgs], 20000),
   ]);
   if (units.code !== 0 && !units.out) {
-    return { scope, units: [], summary: core.summarize([]),
+    const why = units.timedOut ? 'systemctl timed out'
+      : units.missing ? 'systemctl was not found on this system'
+      : core.sanitizeText(units.err, 300).trim() || 'systemctl failed';
+    return { scope, units: [], summary: core.summarize([]), warning: '',
       error: scope === 'user'
         ? 'The user service manager is not reachable in this session. On a normal desktop login it is available; system scope still works.'
-        : `Could not list units: ${core.sanitizeText(units.err, 300).trim() || 'systemctl failed'}` };
+        : `Could not list units: ${why}` };
   }
   const merged = core.mergeUnits(
     core.parseListUnits(units.out), core.parseUnitFiles(files.out), scope);
-  return { scope, units: merged, summary: core.summarize(merged), error: '' };
+  /* Partial data must never look complete: a failed unit-files query
+     leaves every enabled state unknown, and a capped output truncates
+     the list. Surface both as a warning beside the data. */
+  const warnings = [];
+  if (units.code !== 0) {
+    warnings.push('The unit list query did not complete cleanly; the list may be incomplete.');
+  }
+  if (files.code !== 0) {
+    warnings.push('Enabled states could not be read completely (list-unit-files failed), so some are shown as unknown.');
+  }
+  if (units.truncated || files.truncated) {
+    warnings.push('The unit list was truncated at the output limit; some units may be missing.');
+  }
+  return { scope, units: merged, summary: core.summarize(merged),
+    error: '', warning: warnings.join(' ') };
 }
 
 async function listTimers(scope) {
@@ -83,8 +110,8 @@ async function listTimers(scope) {
     active: (byName.get(t.unit) || {}).active || 'inactive',
     enabled: (byName.get(t.unit) || {}).enabled || 'unknown',
     description: (byName.get(t.unit) || {}).description || '',
-    nextMs: t.next ? Date.parse(t.next) || 0 : 0,
-    lastMs: t.last ? Date.parse(t.last) || 0 : 0,
+    nextMs: core.parseTimerDate(t.next),
+    lastMs: core.parseTimerDate(t.last),
   }));
   /* Timers known from unit files but absent from list-timers still show. */
   for (const u of unitsRes.units) {
@@ -96,7 +123,18 @@ async function listTimers(scope) {
   }
   rows.sort((a, b) => (a.nextMs || Infinity) - (b.nextMs || Infinity) ||
     a.unit.localeCompare(b.unit));
-  return { scope, timers: rows, error: unitsRes.error || '' };
+  /* A failed list-timers must not look like "no timer is scheduled":
+     rows then come only from unit files, without next/last times. */
+  const warnings = [];
+  if (timers.code !== 0) {
+    warnings.push('Timer schedules could not be read completely (list-timers failed); next and last run times may be missing.');
+  }
+  if (timers.truncated) {
+    warnings.push('The timer list was truncated at the output limit; some timers may be missing.');
+  }
+  if (unitsRes.warning) warnings.push(unitsRes.warning);
+  return { scope, timers: rows, error: unitsRes.error || '',
+    warning: warnings.join(' ') };
 }
 
 const SHOW_PROPS = [
@@ -110,9 +148,10 @@ const SHOW_PROPS = [
 async function unitDetail(scope, unit) {
   if (!core.validateUnit(unit)) throw new Error('Invalid unit name');
   const [show, rev, fwd] = await Promise.all([
-    run('systemctl', [...scopeArgs(scope), 'show', unit, '-p', SHOW_PROPS.join(',')], 15000),
-    run('systemctl', [...scopeArgs(scope), 'list-dependencies', '--reverse', '--plain', '--no-legend', unit], 15000),
-    run('systemctl', [...scopeArgs(scope), 'list-dependencies', '--plain', '--no-legend', unit], 15000),
+    /* '--' before the unit so '-.mount' is not parsed as options. */
+    run('systemctl', [...scopeArgs(scope), 'show', '-p', SHOW_PROPS.join(','), '--', unit], 15000),
+    run('systemctl', [...scopeArgs(scope), 'list-dependencies', '--reverse', '--plain', '--no-legend', '--', unit], 15000),
+    run('systemctl', [...scopeArgs(scope), 'list-dependencies', '--plain', '--no-legend', '--', unit], 15000),
   ]);
   const p = core.parseShow(show.out);
   const num = v => (v && v !== '[not set]' && Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -137,70 +176,78 @@ async function unitDetail(scope, unit) {
     dependencies: core.parseDependencies(fwd.out, unit),
     reverseDependencies: core.parseDependencies(rev.out, unit),
     essential: core.isEssential(unit),
-    error: show.code === 0 ? '' : core.sanitizeText(show.err, 300).trim(),
+    /* A failed/timed-out show with empty stderr must not render as a
+       blank-but-complete unit; dependency failures are warnings, not
+       silently empty lists. */
+    error: show.code === 0 ? ''
+      : (core.sanitizeText(show.err, 300).trim() ||
+         (show.timedOut ? 'Reading this unit timed out.'
+          : show.missing ? 'systemctl was not found on this system.'
+          : 'Could not read this unit.')),
+    warning: [
+      (rev.code !== 0 || fwd.code !== 0)
+        ? 'Dependency lists could not be read completely and may be missing entries.' : '',
+      (show.truncated || rev.truncated || fwd.truncated)
+        ? 'Unit detail output was truncated at the output limit.' : '',
+    ].filter(Boolean).join(' '),
   };
 }
 
 async function unitFile(scope, unit) {
   if (!core.validateUnit(unit)) throw new Error('Invalid unit name');
-  const r = await run('systemctl', [...scopeArgs(scope), 'cat', unit], 15000, 262144);
-  if (r.code !== 0) {
-    return { unit, text: '', error: core.sanitizeText(r.err, 300).trim() ||
-      'No unit file is available for this unit (it may be generated or transient).' };
+  const r = await run('systemctl', [...scopeArgs(scope), 'cat', '--', unit], 15000, 262144);
+  if (r.code !== 0 && !r.out) {
+    return { unit, text: '', warning: '', error: core.sanitizeText(r.err, 300).trim() ||
+      (r.timedOut ? 'Reading the unit file timed out.'
+        : 'No unit file is available for this unit (it may be generated or transient).') };
   }
-  return { unit, text: core.sanitizeText(r.out, 131072), error: '' };
+  const text = core.sanitizeText(r.out, 131072);
+  return { unit, text, error: '',
+    warning: (r.truncated || r.out.length > text.length || r.code !== 0)
+      ? 'The unit file shown is truncated or incomplete.' : '' };
 }
 
 async function unitJournal(scope, unit, lines) {
   if (!core.validateUnit(unit)) throw new Error('Invalid unit name');
-  const n = Math.min(200, Math.max(10, Number(lines) || 80));
+  const n = Math.min(200, Math.max(10, Math.floor(Number(lines)) || 80));
   const args = [...scopeArgs(scope), '-u', unit, '-n', String(n),
     '--no-pager', '-o', 'short-iso'];
   const r = await run('journalctl', args, 20000, 524288);
   const text = core.sanitizeText(r.out, 262144).trim();
+  const journalLines = text ? text.split('\n').slice(-n) : [];
   return {
-    unit, lines: text ? text.split('\n').slice(-n) : [],
-    error: r.code === 0 ? '' :
-      'Journal entries are not available for this unit in this session (permission or no entries).',
+    unit, lines: journalLines,
+    error: r.code === 0 || journalLines.length ? '' :
+      (r.timedOut ? 'Reading the journal timed out.'
+        : 'Journal entries are not available for this unit in this session (permission or no entries).'),
+    warning: [
+      r.truncated ? 'Journal output was truncated at the output limit.' : '',
+      (r.code !== 0 && journalLines.length)
+        ? 'The journal query did not complete cleanly; entries may be missing.' : '',
+    ].filter(Boolean).join(' '),
   };
 }
 
 /* ---- action plans + audit ---- */
-function auditPath() { return path.join(app.getPath('userData'), 'audit.json'); }
-async function loadAudit() {
-  if (auditCache) return auditCache;
-  try {
-    const parsed = JSON.parse(await fsp.readFile(auditPath(), 'utf8'));
-    auditCache = Array.isArray(parsed) ? parsed.slice(-500) : [];
-  } catch { auditCache = []; }
-  return auditCache;
+let auditStore = null;
+function audit() {
+  if (!auditStore) {
+    auditStore = createAuditStore(path.join(app.getPath('userData'), 'audit.json'));
+  }
+  return auditStore;
 }
-let auditQueue = Promise.resolve();
-function recordAudit(entry) {
-  auditQueue = auditQueue.then(async () => {
-    const log = await loadAudit();
-    log.push({ at: new Date().toISOString(), ...entry });
-    auditCache = log.slice(-500);
-    try {
-      const dir = path.dirname(auditPath());
-      await fsp.mkdir(dir, { recursive: true });
-      /* Atomic publish: write a unique temp file, fsync, rename over the
-         journal. A crash mid-write leaves the previous journal intact
-         instead of a truncated file the next session would reset. */
-      const tmp = path.join(dir, `audit.json.tmp-${crypto.randomBytes(6).toString('hex')}`);
-      const handle = await fsp.open(tmp, 'wx');
-      try { await handle.writeFile(JSON.stringify(auditCache, null, 2), 'utf8'); await handle.sync(); }
-      finally { await handle.close(); }
-      await fsp.rename(tmp, auditPath());
-    } catch {}
-    return auditCache;
-  });
-  return auditQueue;
-}
+/* Resolves true only when the entry is durably recorded; a failed audit
+   write is reported to the user instead of silently claiming a log. */
+function recordAudit(entry) { return audit().record(entry); }
 
 function makePlan(scope, unit, action) {
   const plan = core.buildPlan(scope, unit, action);
   if (plan.blocked) return { ...plan, planId: '' };
+  /* Prune expired plans and cap the map: a renderer loop must not grow
+     main-process memory with single-use tokens that are never consumed. */
+  const now = Date.now();
+  for (const [id, p] of plans) if (p.expires < now) plans.delete(id);
+  while (plans.size >= 50) plans.delete(plans.keys().next().value);
   const planId = crypto.randomBytes(16).toString('hex');
   plans.set(planId, { scope, unit, action, expires: Date.now() + 5 * 60 * 1000 });
   return { ...plan, planId };
@@ -224,41 +271,101 @@ async function executePlanClaimed(planId) {
   }
   const { scope, unit, action } = plan;
   const blocked = core.actionBlocked(unit, action);
-  if (blocked) throw new Error(blocked);
+  if (blocked) {
+    await recordAudit({ scope, unit, action, ok: false, detail: blocked });
+    throw new Error(blocked);
+  }
   let r;
   if (scope === 'user') {
-    r = await run('systemctl', ['--user', action, unit], 60000);
+    r = await run('systemctl', ['--user', action, '--', unit], 60000);
   } else {
     if (!fixtureDir() && !fs.existsSync('/usr/bin/pkexec')) {
       const msg = 'Administrator approval tool (pkexec) is not installed on this system, so system-scope changes cannot be made from ServiceForge. Install policykit-1 or use a terminal.';
       await recordAudit({ scope, unit, action, ok: false, detail: msg });
       throw new Error(msg);
     }
-    r = await run('pkexec', ['systemctl', action, unit], 120000);
+    r = await run('pkexec', ['/usr/bin/systemctl', action, '--', unit], 120000);
   }
   const detail = core.sanitizeText(r.err || r.out, 500).trim();
-  await recordAudit({ scope, unit, action, ok: r.code === 0,
-    detail: r.code === 0 ? 'Completed.' : (detail || `Exit code ${r.code}`) });
-  if (r.code !== 0) {
-    throw new Error(scope === 'system' && (r.code === 126 || r.code === 127)
-      ? 'Administrator approval was cancelled or denied. Nothing was changed.'
-      : (detail.split('\n').slice(-2).join(' ') || `Action failed (exit ${r.code}).`));
+  if (r.timedOut) {
+    /* A timeout is not proof of failure: the command was killed, but
+       the unit may already have changed state. Say so plainly. */
+    const msg = `The ${action} command for ${unit} timed out and was stopped. ` +
+      'The unit may or may not have changed state; check its current state before retrying.';
+    const auditRecorded = await recordAudit(
+      { scope, unit, action, ok: false, detail: msg });
+    throw new Error(auditRecorded ? msg
+      : `${msg} (The audit log could not be written.)`);
   }
-  return { ok: true, scope, unit, action };
+  if (r.code !== 0) {
+    const base = r.missing
+      ? 'The required system tool was not found on this system. Nothing was changed.'
+      : scope === 'system' && (r.code === 126 || r.code === 127)
+      ? 'Administrator approval was cancelled or denied. Nothing was changed.'
+      : (detail.split('\n').slice(-2).join(' ') || `Action failed (exit ${r.code}).`);
+    const auditRecorded = await recordAudit({ scope, unit, action,
+      ok: false, detail: detail || base });
+    throw new Error(auditRecorded ? base
+      : `${base} (The audit log could not be written.)`);
+  }
+  /* Read-back verification: exit 0 alone does not prove the requested
+     state was reached (a service can fail immediately after start). */
+  let warning = '';
+  try {
+    const back = await run('systemctl',
+      [...scopeArgs(scope), 'show', '-p',
+       'ActiveState,SubState,UnitFileState,Result', '--', unit], 15000);
+    warning = back.code === 0
+      ? core.verifyActionState(action, core.parseShow(back.out))
+      : 'the result could not be verified by reading the unit state back';
+  } catch {
+    warning = 'the result could not be verified by reading the unit state back';
+  }
+  const auditRecorded = await recordAudit({ scope, unit, action, ok: true,
+    detail: warning ? `Completed, but ${warning}.` : 'Completed and verified.' });
+  return { ok: true, scope, unit, action, auditRecorded, warning };
 }
 
+let exportBusy = false;
 async function exportReport(scope, format) {
-  const { units } = await listUnits(scope);
+  /* Claim before the dialog: a double click must not open two save
+     dialogs racing to write the same report. */
+  if (exportBusy) throw new Error('An export is already in progress.');
+  exportBusy = true;
+  try { return await exportReportClaimed(scope, format); }
+  finally { exportBusy = false; }
+}
+async function exportReportClaimed(scope, format) {
+  const data = await listUnits(scope);
+  if (data.error) {
+    /* Never write an empty report and call it success. */
+    throw new Error(`Cannot export: ${data.error}`);
+  }
+  const units = data.units;
   const fmt = ['txt', 'csv', 'json'].includes(format) ? format : 'txt';
+  /* A partial/truncated list must not be exported as if complete:
+     the warning travels inside txt/json and back to the toast. */
+  const warning = data.warning || '';
   const body = fmt === 'csv' ? core.toCsv(units)
     : fmt === 'json' ? JSON.stringify({ generated: new Date().toISOString(),
-        scope, host: os.hostname(), units }, null, 2) + '\n'
-    : core.buildReport(units, { scope, host: os.hostname() });
+        scope, host: os.hostname(), warning, units }, null, 2) + '\n'
+    : core.buildReport(units, { scope, host: os.hostname(), warning });
   const testOut = process.env.SERVICEFORGE_EXPORT_PATH || '';
   const fxDir = fixtureDir();
-  if (testOut && fxDir && path.resolve(testOut).startsWith(fxDir + path.sep)) {
-    await fsp.writeFile(testOut, body, 'utf8');
-    return { ok: true, path: testOut, count: units.length };
+  if (testOut && fxDir) {
+    /* Canonicalize the parent before the containment check: a lexical
+       prefix test is bypassed by a symlink inside the fixture pointing
+       anywhere else on disk. */
+    let realParent = null;
+    try { realParent = fs.realpathSync(path.dirname(path.resolve(testOut))); }
+    catch { realParent = null; }
+    const base = path.basename(testOut);
+    if (realParent && base && base !== '.' && base !== '..' &&
+        (realParent === fxDir || realParent.startsWith(fxDir + path.sep))) {
+      const dest = path.join(realParent, base);
+      await writeFileAtomic(dest, body);
+      return { ok: true, path: dest, count: units.length, warning };
+    }
   }
   const res = await dialog.showSaveDialog(win, {
     title: 'Export unit report',
@@ -266,20 +373,34 @@ async function exportReport(scope, format) {
     filters: [{ name: fmt.toUpperCase(), extensions: [fmt] }],
   });
   if (res.canceled || !res.filePath) return { ok: false, cancelled: true };
-  await fsp.writeFile(res.filePath, body, 'utf8');
-  return { ok: true, path: res.filePath, count: units.length };
+  /* Atomic publish: a crash or full disk mid-export leaves any previous
+     report intact instead of a truncated file claimed as success. */
+  const written = await writeFileAtomic(res.filePath, body);
+  return { ok: true, path: written, count: units.length, warning };
 }
 
+/* Only this app's own index.html may call IPC — any other file:// page
+   (or a navigated frame) is blocked, not just non-file senders. */
+const INDEX_URL = require('url').pathToFileURL(
+  path.join(__dirname, 'index.html')).href;
 function guard(event) {
-  const frame = event.senderFrame;
-  if (!frame || !String(frame.url || '').startsWith('file://')) {
+  const frame = event && event.senderFrame;
+  if (!frame || frame.url !== INDEX_URL) {
     throw new Error('Blocked sender');
   }
 }
 function handle(channel, fn) {
-  ipcMain.handle(channel, async (event, payload) => { guard(event); return fn(payload || {}); });
+  ipcMain.handle(channel, async (event, payload) => {
+    guard(event);
+    return fn(payload && typeof payload === 'object' ? payload : {});
+  });
 }
-const normScope = s => (s === 'user' ? 'user' : 'system');
+/* Strict scope: an unknown scope must never silently become system
+   scope, where a confirmed action would run through pkexec. */
+const normScope = s => {
+  if (s === 'user' || s === 'system') return s;
+  throw new Error('Invalid scope');
+};
 handle('svc:units', ({ scope }) => listUnits(normScope(scope)));
 handle('svc:timers', ({ scope }) => listTimers(normScope(scope)));
 handle('svc:detail', ({ scope, unit }) => unitDetail(normScope(scope), String(unit)));
@@ -289,7 +410,7 @@ handle('svc:journal', ({ scope, unit, lines }) =>
 handle('svc:plan', ({ scope, unit, action }) =>
   makePlan(normScope(scope), String(unit), String(action)));
 handle('svc:execute', ({ planId }) => backLawTrack(() => executePlan(String(planId))));
-handle('svc:audit', async () => ({ entries: [...(await loadAudit())].reverse() }));
+handle('svc:audit', async () => ({ entries: (await audit().entries()).reverse() }));
 handle('svc:export', ({ scope, format }) => exportReport(normScope(scope), String(format)));
 handle('svc:meta', async () => ({
   host: os.hostname(), fixture: !!fixtureDir(),
@@ -305,7 +426,7 @@ function backLawTrack(fn) {
   return Promise.resolve().then(fn).finally(() => { backLawBusy--; });
 }
 const backLaw = installBackLaw({
-  app, dialog, ipcMain, appName: 'ServiceForge',
+  app, dialog, ipcMain, appName: 'ServiceForge', guardSender: guard,
   runningDetail: 'A service action is running. Exiting will stop the action command; the service itself may already have changed state.',
   getRunning: () => backLawBusy > 0,
   cleanup: async () => {
@@ -325,6 +446,9 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
+  win.webContents.on('will-attach-webview', e => e.preventDefault());
+  win.webContents.session.setPermissionRequestHandler(
+    (_wc, _permission, callback) => callback(false));
   backLaw.guard(win);
   win.loadFile(path.join(__dirname, 'index.html'));
   if (process.argv.includes('--smoke')) {

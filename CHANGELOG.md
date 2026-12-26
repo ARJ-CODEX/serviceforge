@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3 — 2026-12-26
+
+- Power and state-change units cannot be started or restarted here — now including soft-reboot.target, systemd-soft-reboot.service, and the runlevel0-6 alias targets, alongside poweroff, reboot, halt, rescue, emergency, and suspend/hibernate units.
+- Essential core targets (multi-user, graphical, basic, sysinit, and similar) cannot be started or restarted from the explorer.
+- Every systemctl command places -- before the unit name, action results are read back and verified, and partial data is surfaced instead of looking complete.
+- Child-process environment is allowlisted so external variables cannot redirect systemctl to a fake bus.
+
 ## 1.0.2 — 2026-12-18
 
 - Scrollability fix (2026-12-18 scroll audit): the navigation drawer now scrolls vertically, so every menu item stays reachable in short windows and at larger font sizes.

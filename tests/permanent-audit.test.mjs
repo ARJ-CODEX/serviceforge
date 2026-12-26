@@ -14,5 +14,5 @@ test('permanent audit: auto-refresh rerender preserves unit focus, signature-gua
   const app = read('app.js');
   assert.match(app, /captureUnitFocus\(area\)/);
   assert.match(app, /restoreUnitFocus\(area, savedFocus\)/);
-  assert.match(app, /area\.dataset\.sig === html/);
+  assert.match(app, /area\.dataset\.sig === String\(sig\)/);
 });

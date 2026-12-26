@@ -23,6 +23,11 @@ let autoTimer = null;
 let countdownTimer = null;
 let detailState = null; // {scope, unit, returnView}
 let modalOpen = false;
+let modalExecuting = false;
+let exporting = false;
+let exportFmt = 'txt';
+let renderSeq = 0; // stale-render guard: only the newest render may draw
+let modalGen = 0; // invalidates a plan fetch when the modal is dismissed
 
 function toast(msg) {
   const t = $('#toast');
@@ -61,6 +66,7 @@ function setTitle() {
 function navigate(next) {
   view = next;
   detailState = null;
+  if (modalOpen && !modalExecuting) closeModal();
   stopAutoRefresh();
   stopCountdown();
   closeDrawer();
@@ -85,24 +91,43 @@ $('#refreshBtn').addEventListener('click', () => {
   toast('Refreshing unit data.');
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Tab' && modalOpen) {
+    const focusables = [...document.querySelectorAll(
+      '#modalRoot button:not(:disabled), #modalRoot input:not(:disabled)')];
+    if (focusables.length) {
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault(); first.focus();
+      }
+    }
+    return;
+  }
   if (e.key === 'Escape') {
-    if (modalOpen) closeModal();
+    if (modalOpen) { if (!modalExecuting) closeModal(); }
     else if (detailState) navigate(detailState.returnView || 'units');
     else closeDrawer();
   }
 });
 
 /* ---------- data ---------- */
+const unitsReqSeq = { system: 0, user: 0 };
+const timersReqSeq = { system: 0, user: 0 };
 async function getUnits(sc, force) {
   if (!force && unitsCache[sc]) return unitsCache[sc];
+  const seq = ++unitsReqSeq[sc];
   const data = await window.serviceForge.units(sc);
-  unitsCache[sc] = data;
+  /* A slower older request must not overwrite fresher cached data. */
+  if (seq === unitsReqSeq[sc]) unitsCache[sc] = data;
   return data;
 }
 async function getTimers(sc, force) {
   if (!force && timersCache[sc]) return timersCache[sc];
+  const seq = ++timersReqSeq[sc];
   const data = await window.serviceForge.timers(sc);
-  timersCache[sc] = data;
+  if (seq === timersReqSeq[sc]) timersCache[sc] = data;
   return data;
 }
 function filterUnits(units) {
@@ -114,7 +139,7 @@ function filterUnits(units) {
       if (filters.enabled === 'enabled' && !/^enabled/.test(u.enabled)) return false;
       if (filters.enabled === 'disabled' && u.enabled !== 'disabled') return false;
       if (filters.enabled === 'static' && u.enabled !== 'static') return false;
-      if (filters.enabled === 'masked' && u.enabled !== 'masked') return false;
+      if (filters.enabled === 'masked' && !/^masked/.test(u.enabled)) return false;
       if (filters.enabled === 'other' &&
         /^(enabled|disabled|static|masked)/.test(u.enabled)) return false;
     }
@@ -149,27 +174,33 @@ function countdownText(ms) {
 /* ---------- views ---------- */
 async function render(force) {
   const c = $('#content');
+  const seq = ++renderSeq;
   try {
-    if (detailState) return await renderDetail(c);
-    if (view === 'dashboard') return await renderDashboard(c, force);
-    if (view === 'units') return await renderUnits(c, force);
-    if (view === 'timers') return await renderTimers(c, force);
-    if (view === 'failed') return await renderFailed(c, force);
-    if (view === 'audit') return await renderAudit(c);
+    if (detailState) return await renderDetail(c, seq);
+    if (view === 'dashboard') return await renderDashboard(c, force, seq);
+    if (view === 'units') return await renderUnits(c, force, seq);
+    if (view === 'timers') return await renderTimers(c, force, seq);
+    if (view === 'failed') return await renderFailed(c, force, seq);
+    if (view === 'audit') return await renderAudit(c, seq);
     if (view === 'guide') return renderGuide(c);
     if (view === 'support') return renderSupport(c);
   } catch (e) {
+    if (seq !== renderSeq) return;
+    /* No inline onclick: CSP script-src 'self' blocks inline handlers,
+       which left this Reload button dead. Wire it with a listener. */
     c.innerHTML = `<div class="card"><h3>Something went wrong</h3>
       <p>${esc(e.message || e)}</p>
-      <button class="btn" onclick="location.reload()">Reload</button></div>`;
+      <button class="btn" id="reloadBtn">Reload</button></div>`;
+    const rb = $('#reloadBtn');
+    if (rb) rb.addEventListener('click', () => location.reload());
   }
 }
 
-async function renderDashboard(c, force) {
+async function renderDashboard(c, force, seq) {
   c.innerHTML = loading('Reading units from the system…');
   const [sys, usr, timers] = await Promise.all([
     getUnits('system', force), getUnits('user', force), getTimers('system', force)]);
-  if (view !== 'dashboard' || detailState) return;
+  if (seq !== renderSeq || view !== 'dashboard' || detailState) return;
   const card = (title, data, sc) => `
     <div class="card"><h3>${title}</h3>
       ${data.error ? `<p class="sub">${esc(data.error)}</p>` : `
@@ -177,6 +208,7 @@ async function renderDashboard(c, force) {
       <p class="sub">failed of ${data.summary.total} units ·
         ${data.summary.active} active · ${data.summary.enabled} enabled ·
         ${data.summary.masked} masked</p>
+      ${data.warning ? `<p class="sub">${esc(data.warning)}</p>` : ''}
       <p class="sub">${Object.entries(data.summary.byType)
         .map(([t, n]) => `${n} ${t}s`).join(' · ')}</p>
       <button class="btn small ghost" data-open-scope="${sc}">Explore ${sc} units</button>`}
@@ -191,7 +223,10 @@ async function renderDashboard(c, force) {
         ${nextTimers.length ? nextTimers.map(t => `
           <p class="sub"><button class="link-btn unit-name" data-detail="${esc(t.unit)}" data-detail-scope="system">${esc(t.unit)}</button>
           <span class="countdown" data-countdown="${t.nextMs}">${esc(countdownText(t.nextMs))}</span></p>`).join('')
-        : '<p class="sub">No upcoming system timers are scheduled.</p>'}
+        : `<p class="sub">${esc(timers.error || timers.warning ||
+            'No upcoming system timers are scheduled.')}</p>`}
+        ${nextTimers.length && timers.warning
+          ? `<p class="sub">${esc(timers.warning)}</p>` : ''}
         <button class="btn small ghost" data-goto="timers">All timers</button>
       </div>
     </div>
@@ -202,20 +237,26 @@ async function renderDashboard(c, force) {
   startCountdown();
 }
 
+const ROW_CAP = 600; // DOM cap: a hostile/huge unit list must not freeze the UI
 function unitTable(rows, showScope) {
   if (!rows.length) return '<div class="empty">No units match the current filters.</div>';
+  const shown = rows.slice(0, ROW_CAP);
+  const capNote = rows.length > ROW_CAP
+    ? `<p class="result-count">Showing the first ${ROW_CAP} of ${rows.length} units. Refine the search or filters to see the rest.</p>`
+    : '';
   return `<div class="table-wrap"><table>
     <thead><tr><th>Unit</th><th>Type</th>${showScope ? '<th>Scope</th>' : ''}
     <th>State</th><th>Sub</th><th>Enabled</th><th>Description</th></tr></thead>
-    <tbody id="unitBody">${rows.map(u => `<tr>
+    <tbody id="unitBody">${shown.map(u => `<tr>
       <td><button class="link-btn unit-name" data-detail="${esc(u.unit)}" data-detail-scope="${esc(u.scope)}">${esc(u.unit)}</button></td>
       <td>${esc(u.type)}</td>${showScope ? `<td>${esc(u.scope)}</td>` : ''}
       <td>${statePill(u)}</td><td>${esc(u.sub)}</td><td>${enabledPill(u)}</td>
       <td class="unit-desc">${esc(u.description || '—')}</td></tr>`).join('')}
-    </tbody></table></div>`;
+    </tbody></table></div>${capNote}`;
 }
 
-async function renderUnits(c, force) {
+async function renderUnits(c, force, seq) {
+  const sc = scope;
   c.innerHTML = `
     <div class="toolbar">
       <div class="seg" role="group" aria-label="Scope">
@@ -246,15 +287,15 @@ async function renderUnits(c, force) {
           .map(([v, l]) => `<option value="${v}" ${autoRefreshSec === v ? 'selected' : ''}>${l}</option>`).join('')}
       </select>
       <select id="exportFmt" aria-label="Export format">
-        <option value="txt">Text report</option><option value="csv">CSV</option>
-        <option value="json">JSON</option>
+        ${[['txt', 'Text report'], ['csv', 'CSV'], ['json', 'JSON']]
+          .map(([v, l]) => `<option value="${v}" ${exportFmt === v ? 'selected' : ''}>${l}</option>`).join('')}
       </select>
       <button class="btn ghost" id="exportBtn">Export</button>
     </div>
     <div id="unitsArea">${loading('Reading units…')}</div>`;
   c.querySelectorAll('[data-scope]').forEach(b => b.addEventListener('click', () => {
     scope = b.dataset.scope;
-    renderUnits(c, false);
+    renderUnits(c, false, ++renderSeq);
   }));
   const applyFilters = () => drawUnitRows(c);
   $('#q').addEventListener('input', e => { filters.query = e.target.value; applyFilters(); });
@@ -267,14 +308,25 @@ async function renderUnits(c, force) {
     startAutoRefresh(c);
     toast(autoRefreshSec ? `Auto-refresh every ${autoRefreshSec} seconds.` : 'Auto-refresh off.');
   });
+  $('#exportFmt').addEventListener('change', e => { exportFmt = e.target.value; });
   $('#exportBtn').addEventListener('click', async () => {
+    if (exporting) return;
+    exporting = true;
+    const btn = $('#exportBtn');
+    btn.disabled = true;
     try {
-      const r = await window.serviceForge.exportReport(scope, $('#exportFmt').value);
-      toast(r.ok ? `Exported ${r.count} units to ${r.path}` : 'Export cancelled.');
+      const r = await window.serviceForge.exportReport(scope, exportFmt);
+      toast(r.ok
+        ? `Exported ${r.count} units to ${r.path}` +
+          (r.warning ? ` Warning: ${r.warning}` : '')
+        : 'Export cancelled.');
     } catch (e) { toast(`Export failed: ${e.message || e}`); }
+    finally { exporting = false; btn.disabled = false; }
   });
-  const data = await getUnits(scope, force);
-  if (view !== 'units' || detailState) return;
+  const data = await getUnits(sc, force);
+  /* Scope may have switched while loading: never draw the old scope's
+     units under the new scope's label. */
+  if (seq !== renderSeq || view !== 'units' || detailState || scope !== sc) return;
   drawUnitRows(c, data);
   startAutoRefresh(c);
 }
@@ -294,7 +346,7 @@ function restoreUnitFocus(area, saved) {
 function drawUnitRows(c, data) {
   data = data || unitsCache[scope];
   const area = $('#unitsArea');
-  if (!area || !data) return;
+  if (!area || !data || data.scope !== scope) return;
   if (data.error) {
     delete area.dataset.sig;
     area.innerHTML = `<div class="card"><h3>${esc(scope)} scope unavailable</h3>
@@ -304,21 +356,32 @@ function drawUnitRows(c, data) {
   const savedFocus = captureUnitFocus(area);
   const rows = filterUnits(data.units);
   const html = `<p class="result-count">${rows.length} of ${data.units.length} ${esc(scope)} units ·
-    ${data.summary.failed} failed · ${data.summary.active} active</p>` + unitTable(rows, false);
-  if (area.dataset.sig === html) return; // unchanged: keep DOM and focus
-  area.dataset.sig = html;
+    ${data.summary.failed} failed · ${data.summary.active} active</p>` +
+    (data.warning ? `<div class="warn-box"><p>${esc(data.warning)}</p></div>` : '') +
+    unitTable(rows, false);
+  let sig = html.length;
+  for (let i = 0; i < html.length; i++) sig = (Math.imul(sig, 31) + html.charCodeAt(i)) >>> 0;
+  if (area.dataset.sig === String(sig)) return; // unchanged: keep DOM and focus
+  area.dataset.sig = String(sig);
   area.innerHTML = html;
   wireCommon(area);
   restoreUnitFocus(area, savedFocus);
 }
+let autoRefreshInFlight = false;
 function startAutoRefresh(c) {
   stopAutoRefresh();
   if (!autoRefreshSec) return;
   autoTimer = setInterval(async () => {
     if (view !== 'units' || detailState || modalOpen || document.hidden) return;
-    unitsCache[scope] = null;
-    const data = await getUnits(scope, true);
-    if (view === 'units' && !detailState) drawUnitRows(c, data);
+    if (autoRefreshInFlight) return; // slow query must not stack overlaps
+    autoRefreshInFlight = true;
+    const sc = scope;
+    try {
+      unitsCache[sc] = null;
+      const data = await getUnits(sc, true);
+      if (view === 'units' && !detailState && scope === sc) drawUnitRows(c, data);
+    } catch { /* next tick retries; keep showing last good data */ }
+    finally { autoRefreshInFlight = false; }
   }, autoRefreshSec * 1000);
 }
 function stopAutoRefresh() {
@@ -336,7 +399,8 @@ function stopCountdown() {
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
 }
 
-async function renderTimers(c, force) {
+async function renderTimers(c, force, seq) {
+  const sc = scope;
   c.innerHTML = `
     <div class="toolbar">
       <div class="seg" role="group" aria-label="Scope">
@@ -348,20 +412,23 @@ async function renderTimers(c, force) {
     <div id="timerArea">${loading('Reading timers…')}</div>`;
   c.querySelectorAll('[data-scope]').forEach(b => b.addEventListener('click', () => {
     scope = b.dataset.scope;
-    renderTimers(c, false);
+    renderTimers(c, false, ++renderSeq);
   }));
-  const data = await getTimers(scope, force);
-  if (view !== 'timers' || detailState) return;
+  const data = await getTimers(sc, force);
+  if (seq !== renderSeq || view !== 'timers' || detailState || scope !== sc) return;
   const area = $('#timerArea');
+  if (!area) return;
   if (data.error) {
     area.innerHTML = `<div class="card"><p class="sub">${esc(data.error)}</p></div>`;
     return;
   }
-  area.innerHTML = data.timers.length ? `<div class="table-wrap"><table>
+  area.innerHTML = (data.warning
+    ? `<div class="warn-box"><p>${esc(data.warning)}</p></div>` : '') +
+    (data.timers.length ? `<div class="table-wrap"><table>
     <thead><tr><th>Timer</th><th>Next run</th><th>Countdown</th><th>Last run</th>
     <th>Activates</th><th>State</th><th>Enabled</th></tr></thead>
-    <tbody id="timerBody">${data.timers.map(t => `<tr>
-      <td><button class="link-btn unit-name" data-detail="${esc(t.unit)}" data-detail-scope="${esc(scope)}">${esc(t.unit)}</button>
+    <tbody id="timerBody">${data.timers.slice(0, ROW_CAP).map(t => `<tr>
+      <td><button class="link-btn unit-name" data-detail="${esc(t.unit)}" data-detail-scope="${esc(sc)}">${esc(t.unit)}</button>
         <div class="unit-desc">${esc(t.description || '')}</div></td>
       <td>${esc(t.next || '—')}</td>
       <td class="countdown" ${t.nextMs ? `data-countdown="${t.nextMs}"` : ''}>${esc(countdownText(t.nextMs) || '—')}</td>
@@ -369,15 +436,15 @@ async function renderTimers(c, force) {
       <td class="unit-name">${esc(t.activates || '—')}</td>
       <td>${statePill(t)}</td><td>${enabledPill(t)}</td></tr>`).join('')}
     </tbody></table></div>`
-    : '<div class="empty" id="timerBody">No timers in this scope.</div>';
+    : '<div class="empty" id="timerBody">No timers in this scope.</div>');
   wireCommon(area);
   startCountdown();
 }
 
-async function renderFailed(c, force) {
+async function renderFailed(c, force, seq) {
   c.innerHTML = loading('Checking both scopes for failures…');
   const [sys, usr] = await Promise.all([getUnits('system', force), getUnits('user', force)]);
-  if (view !== 'failed' || detailState) return;
+  if (seq !== renderSeq || view !== 'failed' || detailState) return;
   const failed = [...sys.units, ...usr.units].filter(u => u.active === 'failed');
   c.innerHTML = `<div id="failedBody">
     ${failed.length ? `
@@ -386,15 +453,18 @@ async function renderFailed(c, force) {
       offered on each detail page.</p>${unitTable(failed, true)}`
       : `<div class="card"><h3>No failed units</h3>
          <p class="sub">Both scopes report a clean state right now.</p></div>`}
+    ${sys.error ? `<div class="warn-box"><p>System scope: ${esc(sys.error)}</p></div>` : ''}
     ${usr.error ? `<p class="result-count">${esc(usr.error)}</p>` : ''}
+    ${sys.warning ? `<div class="warn-box"><p>System scope: ${esc(sys.warning)}</p></div>` : ''}
+    ${usr.warning ? `<div class="warn-box"><p>User scope: ${esc(usr.warning)}</p></div>` : ''}
   </div>`;
   wireCommon(c);
 }
 
-async function renderAudit(c) {
+async function renderAudit(c, seq) {
   c.innerHTML = loading('Reading the local audit log…');
   const { entries } = await window.serviceForge.audit();
-  if (view !== 'audit' || detailState) return;
+  if (seq !== renderSeq || view !== 'audit' || detailState) return;
   c.innerHTML = entries.length ? `<div class="table-wrap"><table>
     <thead><tr><th>Time</th><th>Scope</th><th>Unit</th><th>Action</th><th>Result</th><th>Detail</th></tr></thead>
     <tbody id="auditBody">${entries.map(e => `<tr>
@@ -433,11 +503,11 @@ function openDetail(sc, unit) {
   buildNav(); setTitle();
   render();
 }
-async function renderDetail(c) {
+async function renderDetail(c, seq) {
   const { scope: sc, unit } = detailState;
   c.innerHTML = loading(`Reading ${unit}…`);
   const d = await window.serviceForge.detail(sc, unit);
-  if (!detailState || detailState.unit !== unit) return;
+  if (seq !== renderSeq || !detailState || detailState.unit !== unit || detailState.scope !== sc) return;
   const kv = (k, v) => v ? `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>` : '';
   const chips = (title, list) => list && list.length ? `
     <h3 class="section-title">${esc(title)} (${list.length})</h3>
@@ -457,6 +527,7 @@ async function renderDetail(c) {
       </div>
     </div>
     ${d.error ? `<div class="warn-box"><p>${esc(d.error)}</p></div>` : ''}
+    ${d.warning ? `<div class="warn-box"><p>${esc(d.warning)}</p></div>` : ''}
     ${d.active === 'failed' ? `<div class="warn-box">
       <p><strong>This unit has failed.</strong> Read its journal below first.
       If the cause is fixed, Restart is the usual next step.</p></div>` : ''}
@@ -504,20 +575,49 @@ async function renderDetail(c) {
     navigate(detailState.returnView || 'units'));
   c.querySelectorAll('[data-action]').forEach(b =>
     b.addEventListener('click', () => confirmAction(sc, unit, b.dataset.action)));
+  const stillThisDetail = () => detailState &&
+    detailState.unit === unit && detailState.scope === sc;
+  let fileSeq = 0;
   $('#showFile').addEventListener('click', async () => {
-    $('#fileArea').innerHTML = loading('Reading unit file…');
-    const r = await window.serviceForge.unitFile(sc, unit);
-    $('#fileArea').innerHTML = r.text
-      ? `<pre class="code" id="fileBox">${esc(r.text)}</pre>`
-      : `<div class="warn-box" id="fileBox"><p>${esc(r.error)}</p></div>`;
+    const area = $('#fileArea');
+    const mySeq = ++fileSeq;
+    area.innerHTML = loading('Reading unit file…');
+    try {
+      const r = await window.serviceForge.unitFile(sc, unit);
+      /* A late result must never land in another unit's detail page,
+         nor overwrite a newer request for the same page. */
+      if (mySeq !== fileSeq || !stillThisDetail() || !area.isConnected) return;
+      area.innerHTML = (r.warning
+          ? `<div class="warn-box"><p>${esc(r.warning)}</p></div>` : '') +
+        (r.text
+          ? `<pre class="code" id="fileBox">${esc(r.text)}</pre>`
+          : `<div class="warn-box" id="fileBox"><p>${esc(r.error)}</p></div>`);
+    } catch (e) {
+      if (mySeq === fileSeq && stillThisDetail() && area.isConnected) {
+        area.innerHTML = `<div class="warn-box" id="fileBox"><p>${esc(e.message || e)}</p></div>`;
+      }
+    }
   });
+  let journalSeq = 0;
   $('#showJournal').addEventListener('click', async () => {
-    $('#journalArea').innerHTML = loading('Reading journal…');
-    const r = await window.serviceForge.journal(sc, unit, Number($('#journalLines').value));
-    $('#journalArea').innerHTML = r.lines.length
-      ? `<pre class="code" id="journalBox">${esc(r.lines.join('\n'))}</pre>`
-      : `<div class="card" id="journalBox"><p class="sub">${esc(r.error ||
-          'No journal entries for this unit.')}</p></div>`;
+    const area = $('#journalArea');
+    const mySeq = ++journalSeq;
+    const lines = Number($('#journalLines').value);
+    area.innerHTML = loading('Reading journal…');
+    try {
+      const r = await window.serviceForge.journal(sc, unit, lines);
+      if (mySeq !== journalSeq || !stillThisDetail() || !area.isConnected) return;
+      area.innerHTML = (r.warning
+          ? `<div class="warn-box"><p>${esc(r.warning)}</p></div>` : '') +
+        (r.lines.length
+          ? `<pre class="code" id="journalBox">${esc(r.lines.join('\n'))}</pre>`
+          : `<div class="card" id="journalBox"><p class="sub">${esc(r.error ||
+              'No journal entries for this unit.')}</p></div>`);
+    } catch (e) {
+      if (mySeq === journalSeq && stillThisDetail() && area.isConnected) {
+        area.innerHTML = `<div class="card" id="journalBox"><p class="sub">${esc(e.message || e)}</p></div>`;
+      }
+    }
   });
   wireCommon(c);
   $('#content').scrollTop = 0;
@@ -526,16 +626,23 @@ async function renderDetail(c) {
 /* ---------- confirmation modal ---------- */
 function closeModal() {
   modalOpen = false;
+  modalGen++; // a plan still being fetched must not resurrect the modal
   $('#modalRoot').innerHTML = '';
 }
 async function confirmAction(sc, unit, action) {
+  if (modalOpen || modalExecuting) return;
+  modalOpen = true; // claim before the plan round-trip, not after
+  const gen = modalGen;
   let plan;
   try { plan = await window.serviceForge.plan(sc, unit, action); }
-  catch (e) { toast(e.message || String(e)); return; }
-  modalOpen = true;
+  catch (e) {
+    if (gen === modalGen) { modalOpen = false; toast(e.message || String(e)); }
+    return;
+  }
+  if (gen !== modalGen || !modalOpen) return; // dismissed while fetching
   const root = $('#modalRoot');
   if (plan.blocked) {
-    root.innerHTML = `<div class="modal-back"><div class="modal" role="alertdialog" aria-label="Action blocked">
+    root.innerHTML = `<div class="modal-back"><div class="modal" role="alertdialog" aria-modal="true" aria-label="Action blocked">
       <h2>Action blocked</h2>
       <div class="warn-box"><p>${esc(plan.blocked)}</p></div>
       <div class="actions"><button class="btn" id="mCancel">Close</button></div>
@@ -545,7 +652,7 @@ async function confirmAction(sc, unit, action) {
     return;
   }
   const isMask = action === 'mask';
-  root.innerHTML = `<div class="modal-back"><div class="modal" role="alertdialog" aria-label="Confirm action">
+  root.innerHTML = `<div class="modal-back"><div class="modal" role="alertdialog" aria-modal="true" aria-label="Confirm action">
     <h2>${esc(plan.summary)}</h2>
     <p>Exact command that will run (fixed arguments, no shell):</p>
     <div class="plan-box">${esc(plan.display)}</div>
@@ -562,18 +669,29 @@ async function confirmAction(sc, unit, action) {
   if (isMask) {
     $('#maskAck').addEventListener('change', e => { $('#mOk').disabled = !e.target.checked; });
   }
-  $('#mCancel').addEventListener('click', closeModal);
+  $('#mCancel').addEventListener('click', () => {
+    if (!modalExecuting) closeModal();
+  });
   $('#mOk').addEventListener('click', async () => {
+    if (modalExecuting) return;
+    modalExecuting = true;
     const btn = $('#mOk');
     btn.disabled = true;
     btn.textContent = 'Working…';
+    const cancel = $('#mCancel');
+    if (cancel) cancel.disabled = true;
     try {
-      await window.serviceForge.execute(plan.planId);
+      const r = await window.serviceForge.execute(plan.planId);
+      modalExecuting = false;
       closeModal();
       unitsCache[sc] = null; timersCache[sc] = null;
-      toast(`${action} ${unit}: done.`);
+      toast(`${action} ${unit}: done` +
+        (r && r.warning ? `, but ${r.warning}.` : '.') +
+        (r && r.auditRecorded === false
+          ? ' The audit log could not be written.' : ''));
       render(true);
     } catch (e) {
+      modalExecuting = false;
       closeModal();
       toast(e.message || String(e));
     }
@@ -594,63 +712,32 @@ function wireCommon(root) {
 buildNav();
 setTitle();
 render();
+/* Honest mode banner: fixture mode and a missing pkexec must never be
+   silent — actions would otherwise look real while going to a fixture,
+   or fail only after the user confirms a system plan. */
+(async () => {
+  try {
+    const meta = await window.serviceForge.meta();
+    const banner = $('#metaBanner');
+    if (!banner || !meta) return;
+    if (meta.fixture) {
+      banner.textContent = 'Test fixture mode is active: units and actions ' +
+        'come from seeded fixture data, not the real system.';
+      banner.hidden = false;
+    } else if (!meta.pkexec) {
+      banner.textContent = 'Administrator approval tool (pkexec) is not ' +
+        'installed, so system-scope changes cannot be made from ' +
+        'ServiceForge. Install policykit-1 or use a terminal. ' +
+        'Viewing and user-scope actions still work.';
+      banner.hidden = false;
+    }
+  } catch { /* meta is advisory; the views report their own errors */ }
+})();
 
 /* ---------- Back law (2026-12-17) ----------
-   Internal Back/navigation is immediate unless unsaved changes or a running
-   operation would be lost; then a clear Keep/Discard (or Stay/Cancel)
-   choice is shown. The renderer also reports dirty/running state to the
-   main process, which asks Stay / Exit before the window closes. */
-function backLawConfirm({ title, body, keepLabel = 'Keep editing', discardLabel = 'Discard' }) {
-  return new Promise(resolve => {
-    const overlay = document.createElement('div');
-    overlay.setAttribute('role', 'alertdialog');
-    overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', title);
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;' +
-      'align-items:center;justify-content:center;padding:18px;box-sizing:border-box;' +
-      'background:rgba(0,0,0,.72)';
-    const card = document.createElement('div');
-    card.style.cssText = 'box-sizing:border-box;width:min(440px,92vw);max-height:88vh;overflow:auto;' +
-      'background:linear-gradient(160deg,#1c1a17,#0a0a0c 55%);color:#f5efe2;' +
-      'border:1px solid #e8b33c;border-radius:16px;padding:22px;' +
-      'box-shadow:0 18px 50px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.14);' +
-      'font:15px/1.5 system-ui,sans-serif';
-    const h = document.createElement('h2');
-    h.textContent = title;
-    h.style.cssText = 'margin:0 0 10px;font-size:19px;color:#ffd977;overflow-wrap:anywhere';
-    const p = document.createElement('p');
-    p.textContent = body;
-    p.style.cssText = 'margin:0 0 18px;color:#e8e0cd;overflow-wrap:anywhere';
-    const row = document.createElement('div');
-    row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap';
-    const keep = document.createElement('button');
-    keep.type = 'button'; keep.textContent = keepLabel;
-    keep.style.cssText = 'min-height:44px;padding:10px 18px;border-radius:10px;cursor:pointer;' +
-      'background:transparent;color:#ffd977;border:1px solid #e8b33c;font:inherit;font-weight:600';
-    const discard = document.createElement('button');
-    discard.type = 'button'; discard.textContent = discardLabel;
-    discard.style.cssText = 'min-height:44px;padding:10px 18px;border-radius:10px;cursor:pointer;' +
-      'background:linear-gradient(160deg,#ff4d55,#b3001b);color:#fff;border:1px solid #ff8a90;' +
-      'font:inherit;font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)';
-    const done = value => {
-      document.removeEventListener('keydown', onKey, true);
-      overlay.remove();
-      resolve(value);
-    };
-    const onKey = e => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
-    };
-    document.addEventListener('keydown', onKey, true);
-    keep.addEventListener('click', () => done(false));
-    discard.addEventListener('click', () => done(true));
-    overlay.addEventListener('click', e => { if (e.target === overlay) done(false); });
-    row.append(keep, discard);
-    card.append(h, p, row);
-    overlay.appendChild(card);
-    document.body.appendChild(overlay);
-    keep.focus();
-  });
-}
+   Internal Back/navigation is immediate (this app has no unsaved edits);
+   the renderer reports running state to the main process, which asks
+   Stay / Exit before the window closes. */
 let __backLawLastState = '';
 function backLawReport(bridge, dirty, running, detail) {
   const state = { dirty: !!dirty, running: !!running, detail: detail || '' };
@@ -672,4 +759,7 @@ function backLawWatch(bridge, check) {
   setInterval(tick, 600);
 }
 
-backLawWatch(window.serviceForge, () => ({}));
+backLawWatch(window.serviceForge, () => ({
+  running: modalExecuting || exporting,
+  detail: modalExecuting ? 'A service action is running.' : '',
+}));

@@ -1,6 +1,6 @@
 # ServiceForge User Guide
 
-Version 1.0.2. Download: https://github.com/ARJ-CODEX/serviceforge/releases
+Version 1.0.3. Download: https://github.com/ARJ-CODEX/serviceforge/releases
 
 By A.R.J. ServiceForge explores and safely manages systemd units on
 Ubuntu/Linux. Viewing never changes anything; every change shows an exact
@@ -46,8 +46,8 @@ permissions; if entries are unavailable the app says so instead of guessing.
 Start, stop, restart, enable, disable, mask, and unmask each open a
 confirmation showing the exact command that will run:
 
-- User units: `systemctl --user <action> <unit>`
-- System units: `pkexec systemctl <action> <unit>` — the system
+- User units: `systemctl --user <action> -- <unit>`
+- System units: `pkexec /usr/bin/systemctl <action> -- <unit>` — the system
   administrator prompt asks for approval; ServiceForge never sees your
   password. Cancelling the prompt changes nothing.
 
@@ -60,7 +60,12 @@ Essential units — the message bus, journal, login manager, display manager,
 network manager, core targets, session scopes, and similar — cannot be
 stopped, restarted, disabled, or masked in ServiceForge, because doing so
 can end your session or break core functions. The blocked dialog explains
-why. Targets only offer start/restart; mounts do not offer
+why. Power and state-change units (poweroff, reboot, shutdown, umount, sleep,
+rescue, emergency, suspend, hibernate, and similar targets and services)
+cannot be started or restarted here either, and essential core targets
+(multi-user, graphical, basic, sysinit, local-fs, sockets, default)
+cannot be started or restarted here. Other targets only offer
+start/restart; mounts do not offer
 enable/disable/mask; slice/scope units are shown for dependency context only.
 
 ## Timers
@@ -75,7 +80,8 @@ restarting; the detail page suggests restart only after the cause is fixed.
 
 ## Audit log
 
-Every action attempted from ServiceForge is recorded locally with time,
+Every confirmed action attempted from ServiceForge is recorded locally
+with time,
 scope, unit, action, and result (most recent 500). It never leaves this
 computer.
 

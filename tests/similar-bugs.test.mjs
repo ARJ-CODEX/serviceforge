@@ -55,6 +55,8 @@ test('path guard + audit journal: canonical fixture check, atomic audit write', 
   const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
   assert.match(main, /realpathSync\(path\.resolve\(dir\)\)/);
   assert.match(main, /'\/proc', '\/sys', '\/dev'/);
-  assert.match(main, /audit\.json\.tmp-/);
-  assert.match(main, /fsp\.rename\(tmp, auditPath\(\)\)/);
+  const store = fs.readFileSync(path.join(root, 'store.js'), 'utf8');
+  assert.match(store, /\.tmp-/);
+  assert.match(store, /fsp\.rename\(tmp, target\)/);
+  assert.match(store, /cache = next;/); // commit only after durable write
 });

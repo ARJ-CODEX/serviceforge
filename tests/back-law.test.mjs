@@ -77,7 +77,7 @@ test('back law: close is prevented, Stay keeps the window, Exit cleans up then c
     if (!event.prevented) closed++;
   };
   law.guard(win);
-  handlers['back-law:state']({}, { dirty: true, running: false, detail: 'Unsaved.' });
+  handlers['back-law:state']({ senderFrame: { url: 'file:///app/index.html' } }, { dirty: true, running: false, detail: 'Unsaved.' });
   win.close(); // Stay
   await new Promise(r => setTimeout(r, 30));
   assert.equal(closed, 0);

@@ -31,8 +31,14 @@ Official GitHub: https://github.com/ARJ-CODEX
   never asks for or sees your password. Essential units (message bus,
   journal, login manager, display manager, network manager, core targets,
   session scopes, and similar) cannot be stopped, restarted, disabled, or
-  masked here. Masking requires an extra acknowledgement.
-- **Audit log** — every attempted action is recorded locally (most recent
+  masked here, power/state-change units (poweroff, reboot, shutdown,
+  umount, sleep, rescue, suspend, and similar) cannot be started or
+  restarted here, and essential core targets (multi-user, graphical,
+  basic, sysinit, local-fs, sockets, default) cannot be started or
+  restarted here. Masking
+  requires an extra acknowledgement.
+- **Audit log** — every confirmed attempted action is recorded locally
+  (most recent
   500 entries) with time, scope, unit, action, and result.
 - **Export** — unit list/report as text, CSV, or JSON.
 
@@ -64,7 +70,7 @@ See [GUIDE.md](GUIDE.md) or the in-app Guide view.
 
 Proprietary A.R.J license. See [LICENSE](LICENSE). Owner: A.R.J.
 
-## Version 1.0.2 — scrollability fix
+## Version 1.0.3 — scrollability fix
 
 The navigation drawer now scrolls vertically, so every menu item stays reachable in short windows and at larger font sizes.
 
@@ -79,7 +85,7 @@ After you confirm Exit, ServiceForge stops its own helper processes and waits
 for cleanup, so no zombie or orphaned processes are left behind. Saved
 data and settings are preserved.
 
-Download ServiceForge 1.0.2 (AppImage or .deb, Linux x86_64, unsigned) from
+Download ServiceForge 1.0.3 (AppImage or .deb, Linux x86_64, unsigned) from
 the official releases page:
 https://github.com/ARJ-CODEX/serviceforge/releases — verify your download
 against the published `SHA256SUMS` before installing.

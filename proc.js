@@ -23,7 +23,7 @@ function runProcess(cmd, args, {
   env = process.env, children = null, graceMs = 400,
 } = {}) {
   return new Promise(resolve => {
-    let out = '', err = '', done = false, child = null;
+    let out = '', err = '', done = false, child = null, truncated = false, errTruncated = false;
     let timer = null, graceTimer = null, killTimer = null, timedOut = false;
     const finish = (code, e, missing) => {
       if (done) return; done = true;
@@ -34,7 +34,7 @@ function runProcess(cmd, args, {
         try { child.stderr && child.stderr.destroy(); } catch {}
       }
       resolve({ code, out: out.slice(0, cap), err: e || err.slice(0, errCap),
-        missing: Boolean(missing), timedOut });
+        missing: Boolean(missing), timedOut, truncated, errTruncated });
     };
     try {
       child = spawn(cmd, args, {
@@ -53,8 +53,19 @@ function runProcess(cmd, args, {
         }, 800);
       }, timeoutMs);
     }
-    child.stdout.on('data', d => { if (out.length < cap) out += d; });
-    child.stderr.on('data', d => { if (err.length < errCap) err += d; });
+    /* setEncoding uses a string decoder, so a multi-byte UTF-8 character
+       split across pipe chunks is reassembled instead of corrupting into
+       replacement characters in journal/unit-file text. */
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', d => {
+      if (out.length < cap) out += d; else truncated = true;
+      if (out.length > cap) truncated = true;
+    });
+    child.stderr.on('data', d => {
+      if (err.length < errCap) err += d; else errTruncated = true;
+      if (err.length > errCap) errTruncated = true;
+    });
     child.on('error', e => finish(-1, `${(e && e.code) || ''} ${(e && e.message) || e}`.trim(),
       e && e.code === 'ENOENT'));
     /* 'exit' means the direct child is gone; 'close' also waits for the
@@ -62,6 +73,7 @@ function runProcess(cmd, args, {
        pipes a short drain grace, then kill any remaining group members
        (no orphans) and settle with the real exit code. */
     child.on('exit', code => {
+      if (graceTimer) clearTimeout(graceTimer);
       graceTimer = setTimeout(() => {
         killTree(child, 'SIGKILL');
         finish(code == null ? -1 : code);

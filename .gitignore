@@ -4,6 +4,15 @@ release/
 rust/target/
 bin/
 .tmp/
+.build-tmp/
 *.AppImage
 *.deb
 *.log
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+coverage/
+.DS_Store
+*.tmp-*
