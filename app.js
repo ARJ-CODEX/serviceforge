@@ -490,7 +490,7 @@ function renderSupport(c) {
       or license activation is active in this release. You can support A.R.J voluntarily through the coffee icon in this app, which opens the official donate page. No feature is locked behind a donation.</p>
       <button class="btn ghost" disabled>Pro — planned, not active</button></div>
     <div class="card"><h3>About</h3>
-      <p class="sub">ServiceForge by A.R.J. Verified bug reporters may opt in to
+      <p class="sub">ServiceForge. Verified bug reporters may opt in to
       contributor credit; A.R.J remains owner.</p></div>
   </div>`;
 }
